@@ -151,7 +151,9 @@ class BatchTopKTrainer(SAETrainer):
         self.auxk_alpha = auxk_alpha
         self.dead_feature_threshold = 10_000_000
         self.top_k_aux = activation_dim // 2  # Heuristic from B.1 of the paper
-        self.num_tokens_since_fired = t.zeros(dict_size, dtype=t.long, device=device)
+        self.num_tokens_since_fired = t.zeros(
+            dict_size, dtype=t.long, device=self.device
+        )
         self.logging_parameters = [
             "effective_l0",
             "dead_features",
@@ -288,12 +290,13 @@ class BatchTopKTrainer(SAETrainer):
             )
 
     def update(self, step, x):
+        x = x.to(self.device)
+
         if step == 0:
             median = self.geometric_median(x)
             median = median.to(self.ae.b_dec.dtype)
             self.ae.b_dec.data = median
 
-        x = x.to(self.device)
         loss = self.loss(x, step=step)
         loss.backward()
 

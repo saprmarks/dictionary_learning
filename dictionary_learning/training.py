@@ -46,7 +46,7 @@ def log_stats(
         z = act.clone()
         for i, trainer in enumerate(trainers):
             log = {}
-            act = z.clone()
+            act = z.clone().to(getattr(trainer, "device", z.device))
             if activations_split_by_head:  # x.shape: [batch, pos, n_heads, d_head]
                 act = act[..., i, :]
             if not transcoder:
@@ -188,6 +188,7 @@ def trainSAE(
     else:
         save_dirs = [None for _ in trainer_configs]
 
+    norm_factor = None
     if normalize_activations:
         norm_factor = get_norm_factor(data, steps=100)
 

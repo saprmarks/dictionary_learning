@@ -221,7 +221,9 @@ class MatryoshkaBatchTopKTrainer(SAETrainer):
         lr_fn = get_lr_schedule(steps, warmup_steps, decay_start, resample_steps=None)
         self.scheduler = t.optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda=lr_fn)
 
-        self.num_tokens_since_fired = t.zeros(dict_size, dtype=t.long, device=device)
+        self.num_tokens_since_fired = t.zeros(
+            dict_size, dtype=t.long, device=self.device
+        )
         self.logging_parameters = [
             "effective_l0",
             "dead_features",
@@ -372,11 +374,12 @@ class MatryoshkaBatchTopKTrainer(SAETrainer):
             )
 
     def update(self, step, x):
+        x = x.to(self.device)
+
         if step == 0:
             median = self.geometric_median(x)
             self.ae.b_dec.data = median
 
-        x = x.to(self.device)
         loss = self.loss(x, step=step)
         loss.backward()
 
