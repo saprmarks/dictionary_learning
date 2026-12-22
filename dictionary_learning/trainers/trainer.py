@@ -61,6 +61,55 @@ class ConstrainedAdam(torch.optim.Adam):
                 p /= p.norm(dim=0, keepdim=True)
 
 
+@torch.no_grad()
+def resample_dead_neurons(
+    ae: torch.nn.Module,
+    optimizer: torch.optim.Adam,
+    neuron_biases: list[torch.nn.Parameter],
+    deads: torch.Tensor,
+    activations: torch.Tensor,
+) -> None:
+    """Resample dead neurons, following
+    https://transformer-circuits.pub/2023/monosemantic-features/index.html#appendix-autoencoder-resampling
+
+    ae: autoencoder with nn.Linear `encoder` and `decoder` modules
+    neuron_biases: parameters with one element per neuron, which are reset to zero
+    deads: boolean mask of the dead neurons
+    """
+    if deads.sum() == 0:
+        return
+    print(f"resampling {deads.sum().item()} neurons")
+
+    # compute loss for each activation
+    losses = (activations - ae(activations)).norm(dim=-1)
+
+    # sample input to create encoder/decoder weights from
+    n_resample = min([deads.sum(), losses.shape[0]])
+    indices = torch.multinomial(losses, num_samples=n_resample, replacement=False)
+    sampled_vecs = activations[indices]
+
+    # get norm of the living neurons
+    alive_norm = ae.encoder.weight[~deads].norm(dim=-1).mean()
+
+    # resample first n_resample dead neurons
+    # Note: index with a single mask, as weight[deads][:n_resample] = ... would only
+    # write to a copy of the weights
+    deads[deads.nonzero()[n_resample:]] = False
+    ae.encoder.weight[deads] = sampled_vecs * alive_norm * 0.2
+    ae.decoder.weight[:, deads] = (
+        sampled_vecs / sampled_vecs.norm(dim=-1, keepdim=True)
+    ).T
+    for bias in neuron_biases:
+        bias[deads] = 0.0
+
+    # reset Adam parameters for dead neurons
+    for key in ["exp_avg", "exp_avg_sq"]:
+        optimizer.state[ae.encoder.weight][key][deads] = 0.0
+        optimizer.state[ae.decoder.weight][key][:, deads] = 0.0
+        for bias in neuron_biases:
+            optimizer.state[bias][key][deads] = 0.0
+
+
 # The next two functions could be replaced with the ConstrainedAdam Optimizer
 @torch.no_grad()
 def set_decoder_norm_to_unit_norm(

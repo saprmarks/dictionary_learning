@@ -5,7 +5,13 @@ Implements the standard SAE training scheme.
 """
 
 from ..dictionary import AutoEncoder
-from ..trainers.trainer import SAETrainer, get_lr_schedule, get_sparsity_warmup_fn, ConstrainedAdam
+from ..trainers.trainer import (
+    SAETrainer,
+    get_lr_schedule,
+    get_sparsity_warmup_fn,
+    ConstrainedAdam,
+    resample_dead_neurons,
+)
 from ..config import DEBUG
 
 class PAnnealTrainer(SAETrainer):
@@ -105,36 +111,10 @@ class PAnnealTrainer(SAETrainer):
             print("Warning! Duplicates om self.sparsity_update_steps detected!")
 
     def resample_neurons(self, deads, activations):
-        with t.no_grad():
-            if deads.sum() == 0: return
-            print(f"resampling {deads.sum().item()} neurons")
-
-            # compute loss for each activation
-            losses = (activations - self.ae(activations)).norm(dim=-1)
-
-            # sample input to create encoder/decoder weights from
-            n_resample = min([deads.sum(), losses.shape[0]])
-            indices = t.multinomial(losses, num_samples=n_resample, replacement=False)
-            sampled_vecs = activations[indices]
-
-            # reset encoder/decoder weights for dead neurons
-            alive_norm = self.ae.encoder.weight[~deads].norm(dim=-1).mean()
-            self.ae.encoder.weight[deads][:n_resample] = sampled_vecs * alive_norm * 0.2
-            self.ae.decoder.weight[:,deads][:,:n_resample] = (sampled_vecs / sampled_vecs.norm(dim=-1, keepdim=True)).T
-            self.ae.encoder.bias[deads][:n_resample] = 0.
-
-
-            # reset Adam parameters for dead neurons
-            state_dict = self.optimizer.state_dict()['state']
-            ## encoder weight
-            state_dict[1]['exp_avg'][deads] = 0.
-            state_dict[1]['exp_avg_sq'][deads] = 0.
-            ## encoder bias
-            state_dict[2]['exp_avg'][deads] = 0.
-            state_dict[2]['exp_avg_sq'][deads] = 0.
-            ## decoder weight
-            state_dict[3]['exp_avg'][:,deads] = 0.
-            state_dict[3]['exp_avg_sq'][:,deads] = 0.
+        neuron_biases = [self.ae.encoder.bias]
+        resample_dead_neurons(
+            self.ae, self.optimizer, neuron_biases, deads, activations
+        )
 
     def lp_norm(self, f, p):
         norm_sq = f.pow(p).sum(dim=-1)
