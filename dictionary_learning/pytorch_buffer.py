@@ -16,6 +16,7 @@ def collect_activations(
     submodule: t.nn.Module,
     inputs_BL: dict[str, t.Tensor],
     use_no_grad: bool = True,
+    io: str = "out",
 ) -> t.Tensor:
     """
     Registers a forward hook on the submodule to capture the residual (or hidden)
@@ -26,7 +27,11 @@ def collect_activations(
         submodule: The submodule to hook into.
         inputs_BL: The inputs to the model.
         use_no_grad: Whether to run the forward pass within a `t.no_grad()` context. Defaults to True.
+        io: Whether to capture the input ("in") or the output ("out") of the submodule. Defaults to "out".
     """
+    if io not in ["in", "out"]:
+        raise ValueError("io must be either 'in' or 'out'")
+
     activations_BLD = None
 
     def gather_target_act_hook(module, inputs, outputs):
@@ -42,7 +47,20 @@ def collect_activations(
 
         raise EarlyStopException("Early stopping after capturing activations")
 
-    handle = submodule.register_forward_hook(gather_target_act_hook)
+    def gather_input_act_hook(module, args, kwargs):
+        nonlocal activations_BLD
+        # The first input, which some models pass as a keyword argument,
+        #   e.g. self_attn(hidden_states=...)
+        activations_BLD = args[0] if args else next(iter(kwargs.values()))
+
+        raise EarlyStopException("Early stopping after capturing activations")
+
+    if io == "in":
+        handle = submodule.register_forward_pre_hook(
+            gather_input_act_hook, with_kwargs=True
+        )
+    else:
+        handle = submodule.register_forward_hook(gather_target_act_hook)
 
     # Determine the context manager based on the flag
     context_manager = t.no_grad() if use_no_grad else contextlib.nullcontext()
@@ -201,7 +219,9 @@ class ActivationBuffer:
         while current_idx < self.activation_buffer_size:
             with t.no_grad():
                 input = self.tokenized_batch()
-                hidden_states = collect_activations(self.model, self.submodule, input)
+                hidden_states = collect_activations(
+                    self.model, self.submodule, input, io=self.io
+                )
             mask = input["attention_mask"] != 0
             if self.remove_bos:
                 if self.tokenizer.bos_token_id is not None:
