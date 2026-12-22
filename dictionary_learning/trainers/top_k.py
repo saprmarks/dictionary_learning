@@ -216,7 +216,9 @@ class TopKTrainer(SAETrainer):
         self.auxk_alpha = auxk_alpha
         self.dead_feature_threshold = 10_000_000
         self.top_k_aux = activation_dim // 2  # Heuristic from B.1 of the paper
-        self.num_tokens_since_fired = t.zeros(dict_size, dtype=t.long, device=device)
+        self.num_tokens_since_fired = t.zeros(
+            dict_size, dtype=t.long, device=self.device
+        )
         self.logging_parameters = [
             "effective_l0",
             "dead_features",
@@ -364,6 +366,8 @@ class TopKTrainer(SAETrainer):
             )
 
     def update(self, step, x):
+        x = x.to(self.device)
+
         # Initialise the decoder bias
         if step == 0:
             median = geometric_median(x)
@@ -371,7 +375,6 @@ class TopKTrainer(SAETrainer):
             self.ae.b_dec.data = median
 
         # compute the loss
-        x = x.to(self.device)
         loss = self.loss(x, step=step)
         loss.backward()
 
