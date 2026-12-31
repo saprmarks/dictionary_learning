@@ -332,15 +332,13 @@ class MatryoshkaBatchTopKTrainer(SAETrainer):
             acts_slice = f_chunks[i]
             x_reconstruct = x_reconstruct + acts_slice @ W_dec_slice
 
-            l2_loss = (x - x_reconstruct).pow(2).sum(
-                dim=-1
-            ).mean() * self.group_weights[i]
-            total_l2_loss += l2_loss
+            l2_loss = (x - x_reconstruct).pow(2).sum(dim=-1).mean()
+            total_l2_loss += l2_loss * self.group_weights[i]
             l2_losses = t.cat([l2_losses, l2_loss.unsqueeze(0)])
 
         min_l2_loss = l2_losses.min().item()
         max_l2_loss = l2_losses.max().item()
-        mean_l2_loss = l2_losses.mean()
+        mean_l2_loss = total_l2_loss
 
         self.effective_l0 = self.k
 
